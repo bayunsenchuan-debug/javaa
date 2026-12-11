@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>簡易RPG バトル</title>
+<style>
+  body { font-family: "Hiragino Sans", "Yu Gothic", "Meiryo", sans-serif; background: #1e1e2e; color: #eee; margin: 0; padding: 16px; }
+  .wrap { max-width: 640px; margin: 0 auto; }
+  h1 { font-size: 1.3em; text-align: center; }
+  .bar-row { display: flex; align-items: center; gap: 10px; margin: 6px 0; }
+  .bar-row .name { width: 130px; font-weight: bold; }
+  .bar { flex: 1; height: 22px; background: #444; border-radius: 4px; overflow: hidden; position: relative; }
+  .bar div { height: 100%; background: #4caf50; transition: width 0.3s; }
+  .bar.enemy div { background: #e05252; }
+  .bar span { position: absolute; inset: 0; text-align: center; line-height: 22px; font-size: 13px; }
+  #log { background: #111; border-radius: 6px; padding: 10px; height: 260px; overflow-y: auto; white-space: pre-wrap; font-size: 14px; margin: 12px 0; }
+  #info { text-align: center; font-size: 14px; margin-bottom: 8px; }
+  .buttons { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  button { padding: 10px 4px; font-size: 14px; border: none; border-radius: 6px; background: #4a6fa5; color: #fff; cursor: pointer; }
+  button:hover:not(:disabled) { background: #5b82be; }
+  button:disabled { background: #555; cursor: not-allowed; }
+  #shop { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.6); align-items: center; justify-content: center; }
+  #shop .box { background: #2a2a3d; padding: 20px; border-radius: 10px; width: 360px; }
+  #shop .box button { display: block; width: 100%; margin: 8px 0; text-align: left; padding: 10px; }
+  #shop-msg { min-height: 20px; color: #ffd966; margin: 4px 0; }
+  @media (max-width: 480px) { .buttons { grid-template-columns: repeat(2, 1fr); } .bar-row .name { width: 90px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>簡易RPG バトル</h1>
+
+  <div class="bar-row">
+    <div class="name" id="hero-name"></div>
+    <div class="bar"><div id="hero-bar"></div><span id="hero-text"></span></div>
+  </div>
+  <div class="bar-row">
+    <div class="name" id="enemy-name"></div>
+    <div class="bar enemy"><div id="enemy-bar"></div><span id="enemy-text"></span></div>
+  </div>
+
+  <div id="log"></div>
+  <div id="info"></div>
+
+  <div class="buttons">
+    <button id="btn-attack">攻撃</button>
+    <button id="btn-potion">ポーション(HP+15)</button>
+    <button id="btn-run">逃げる</button>
+    <button id="btn-restart">新しいゲーム</button>
+  </div>
+</div>
+
+<div id="shop">
+  <div class="box">
+    <h2 style="margin-top:0;">ショップ</h2>
+    <div id="shop-gold"></div>
+    <div id="shop-msg"></div>
+    <button id="buy-potion">ポーション (10G)：HP+15 を1個買う</button>
+    <button id="buy-attack">攻撃力アップ (30G)：攻撃力 +2</button>
+    <button id="buy-hp">最大HPアップ (25G)：最大HP +10（全回復）</button>
+    <button id="shop-leave">店を出る</button>
+  </div>
+</div>
+
+<script>
+(function () {
+  // ショップの価格
+  const POTION_PRICE = 10;
+  const ATTACK_UP_PRICE = 30;
+  const MAX_HP_UP_PRICE = 25;
+
+  const $ = (id) => document.getElementById(id);
+  const rand = (n) => Math.floor(Math.random() * n);
+
+  let hero, enemy, gold, potions, wins, gameOver, pendingShop;
+
+  function makeChar(name, maxHp, attack) {
+    return { name, maxHp, hp: maxHp, attack };
+  }
+
+  function randomEnemy() {
+    switch (rand(3)) {
+      case 0: return makeChar("スライム", 12, 3);
+      case 1: return makeChar("ゴブリン", 18, 5);
+      default: return makeChar("オーク", 25, 7);
+    }
+  }
+
+  function log(text) {
+    const el = $("log");
+    el.textContent += text + "\n";
+    el.scrollTop = el.scrollHeight;
+  }
+
+  function setBattleButtons(enabled) {
+    $("btn-attack").disabled = !enabled;
+    $("btn-potion").disabled = !enabled;
+    $("btn-run").disabled = !enabled;
+  }
+
+  function refresh() {
+    $("hero-name").textContent = hero.name;
+    $("hero-bar").style.width = (100 * hero.hp / hero.maxHp) + "%";
+    $("hero-text").textContent = hero.hp + " / " + hero.maxHp;
+
+    $("enemy-name").textContent = enemy.name;
+    $("enemy-bar").style.width = (100 * enemy.hp / enemy.maxHp) + "%";
+    $("enemy-text").textContent = enemy.hp + " / " + enemy.maxHp;
+
+    $("info").textContent = "攻撃力 " + hero.attack + "　　ポーション " + potions +
+      "　　所持金 " + gold + "G　　勝利 " + wins;
+  }
+
+  function nextEnemy() {
+    enemy = randomEnemy();
+    log("\n★ " + enemy.name + " が現れた！");
+    refresh();
+  }
+
+  function enemyCounterAttack() {
+    const damage = enemy.attack + rand(3);
+    hero.hp = Math.max(0, hero.hp - damage);
+    log(enemy.name + " の反撃！ " + hero.name + " は " + damage + " のダメージを受けた");
+    if (hero.hp <= 0) {
+      endGame();
+    }
+  }
+
+  function endGame() {
+    gameOver = true;
+    setBattleButtons(false);
+    log("\n=== GAME OVER ===");
+    log(hero.name + " は " + wins + " 体の魔物を倒した。最終所持金: " + gold + "G");
+    refresh();
+  }
+
+  function onAttack() {
+    if (gameOver) return;
+    const damage = hero.attack + rand(5);
+    enemy.hp = Math.max(0, enemy.hp - damage);
+    log(hero.name + " の攻撃！ " + enemy.name + " に " + damage + " のダメージ");
+    if (enemy.hp > 0) {
+      enemyCounterAttack();
+      refresh();
+    } else {
+      onWin();
+    }
+  }
+
+  function onPotion() {
+    if (gameOver) return;
+    if (potions <= 0) {
+      log("ポーションがない！");
+      return;
+    }
+    potions--;
+    hero.hp = Math.min(hero.maxHp, hero.hp + 15);
+    log(hero.name + " はポーションを使った。HPが回復した！");
+    enemyCounterAttack();
+    refresh();
+  }
+
+  function onRun() {
+    if (gameOver) return;
+    if (rand(100) < 50) {
+      log("うまく逃げ切った！");
+      nextEnemy();
+    } else {
+      log("逃げられなかった！");
+      enemyCounterAttack();
+      refresh();
+    }
+  }
+
+  // 勝利：報酬を渡し、ショップを開く
+  function onWin() {
+    wins++;
+    const reward = 10 + rand(11);
+    gold += reward;
+    log(enemy.name + " を倒した！ " + reward + " ゴールドを獲得（所持金: " + gold + "G）");
+    refresh();
+    openShop();
+  }
+
+  function openShop() {
+    pendingShop = true;
+    $("shop-msg").textContent = "";
+    updateShopGold();
+    $("shop").style.display = "flex";
+  }
+
+  function closeShop() {
+    $("shop").style.display = "none";
+    pendingShop = false;
+    nextEnemy();
+  }
+
+  function updateShopGold() {
+    $("shop-gold").textContent = "所持金: " + gold + "G";
+  }
+
+  function buy(price, effect, doneMessage) {
+    if (gold >= price) {
+      gold -= price;
+      effect();
+      $("shop-msg").textContent = doneMessage();
+    } else {
+      $("shop-msg").textContent = "お金が足りない！";
+    }
+    updateShopGold();
+    refresh();
+  }
+
+  function startNewGame(name) {
+    hero = makeChar(name, 30, 8);
+    gold = 0;
+    potions = 3;
+    wins = 0;
+    gameOver = false;
+    pendingShop = false;
+    $("log").textContent = "";
+    setBattleButtons(true);
+    log(hero.name + " の冒険が始まった！");
+    nextEnemy();
+  }
+
+  $("btn-attack").onclick = onAttack;
+  $("btn-potion").onclick = onPotion;
+  $("btn-run").onclick = onRun;
+  $("btn-restart").onclick = () => startNewGame(hero.name);
+
+  $("buy-potion").onclick = () => buy(POTION_PRICE,
+    () => { potions++; },
+    () => "ポーションを買った！ 所持数: " + potions);
+
+  $("buy-attack").onclick = () => buy(ATTACK_UP_PRICE,
+    () => { hero.attack += 2; },
+    () => "攻撃力が上がった！ 現在の攻撃力: " + hero.attack);
+
+  $("buy-hp").onclick = () => buy(MAX_HP_UP_PRICE,
+    () => { hero.maxHp += 10; hero.hp = hero.maxHp; },
+    () => "最大HPが上がった！ 現在: " + hero.hp + "/" + hero.maxHp);
+
+  $("shop-leave").onclick = closeShop;
+
+  let name = prompt("勇者の名前を入力してください", "勇者");
+  name = (name && name.trim()) ? name.trim() : "勇者";
+  startNewGame(name);
+})();
+</script>
+</body>
+</html>
